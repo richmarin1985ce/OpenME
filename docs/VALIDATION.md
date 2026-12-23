@@ -1,0 +1,16 @@
+# Validation notes — OpenME 0.1 preview
+
+## Predecessor implementation
+The same native JNI and Java catalog implementation was tested before renaming and integrating into OpenME:
+- Host-side real LFM2.5 350M Q4_K_M (229312224 bytes) and LFM3 1.7B Q4_K_M (1099627808 bytes): greeting, multi-turn context and cancellation passed on Linux x86-64.
+- Live Java model search, current model metadata, private import, invalid-header rejection and cancelled-copy cleanup passed.
+- Actual Java download of LFM2.5 350M verified size and publisher SHA-256 `7e6f72643caafc9a68256686638c4d7916f2cec76d1df478d4c3ddcd95a6aed4`.
+- The new OpenME package uses the same inference/catalog implementation, with package and namespace changes. Real phone acceptance is still pending.
+
+Host tests are in `tests/`. To run native host smoke, configure CMake from `app/src/main/cpp` and set JAVA_HOME; compile NativeEngine.java and HostSmoke.java with javac, and run the Java test with the host JNI library and a compatible publisher model. CatalogSmoke and DownloadSmoke are JVM tests using org.json. Do not commit downloaded weights.
+
+## OpenME-branded APK (December 23, 2026)
+- Independently rebuilt under namespace/package `org.openme.app`, version `0.1.0-preview`, launcher `org.openme.app.OpenMEActivity`.
+- AArch64 native bridge exports all four expected JNI entry points. APK signing and 16 KiB zip alignment checks passed. Size: 2,843,299 bytes.
+- SHA-256: `5206a7333d85e371d619e82623e5a3073f061bbbb757dc2a810e3e69a3f3d2c3`.
+- The physical A16 has not been tested. The APK is a separate package from the earlier Local Chat private prototype; prior app data is not automatically migrated. OpenME Core remains a future milestone.

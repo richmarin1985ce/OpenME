@@ -1,5 +1,7 @@
 name: Android debug APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -8,14 +10,15 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
-      - run: gradle :app:assembleDebug
+          packages: 'platform-tools'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
+      - run: JOBS=4 bash ./build-apk.sh
       - uses: actions/upload-artifact@v4
         with:
           name: OpenME-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            dist/OpenME-0.1.0-preview-arm64.apk
+            dist/OpenME-0.1.0-preview-arm64.apk.sha256
