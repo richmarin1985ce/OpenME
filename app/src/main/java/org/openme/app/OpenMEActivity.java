@@ -9,6 +9,9 @@ import android.provider.OpenableColumns;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.content.res.ColorStateList;
+import org.openme.app.ChatStore.Msg;
 import android.view.*;
 import android.widget.*;
 import android.text.InputType;
@@ -22,10 +25,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class OpenMEActivity extends Activity {
     private final int BG=Color.rgb(16,21,29), PANEL=Color.rgb(26,35,45), INK=Color.rgb(235,243,242), DIM=Color.rgb(164,181,190), ACCENT=Color.rgb(117,223,194);
     private LinearLayout root, transcript;
-    private TextView modelLabel,status;
+    private TextView modelLabel,status,modeLabel;
     private ScrollView scroll;
     private EditText input;
-    private Button send,stop,models,fresh,settings,attach,export;
+    private Button send,stop,models,fresh,settings,attach,export,agentsButton;
     private File directory, selected;
     private boolean busy=false,generating=false;
     private NativeEngine engine;
@@ -33,14 +36,18 @@ public class OpenMEActivity extends Activity {
     private final AtomicBoolean cancel=new AtomicBoolean();
     private final ArrayList<Msg> history=new ArrayList<>();
     private SharedPreferences prefs;
+    private ChatStore chatStore; private String sessionId,saveProblem="",agentProblem="";
+    private ArrayList<AgentStore.Profile> profiles=new ArrayList<>();
+    private int mode=0; private long lastSave;
+    private volatile boolean destroyed=false;
+    private final Set<NativeEngine> activeEngines=ConcurrentHashMap.newKeySet();
     private int context=1024,limit=192,threads=3;
     private float temperature=0.4f; private boolean fast=true;
     private static final int MODEL_PICK=12,TEXT_PICK=13,EXPORT_PICK=14;
-    static class Msg {String role, text;Msg(String r,String t){role=r;text=t;}}
     int dp(float x){return (int)(x*getResources().getDisplayMetrics().density+0.5f);}
     TextView label(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
     GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
-    Button button(String s){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(INK);b.setTextSize(13);b.setPadding(dp(8),0,dp(8),0);b.setMinWidth(0);b.setMinimumWidth(0);return b;}
+    Button button(String s){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(INK);b.setTextSize(13);b.setPadding(dp(8),0,dp(8),0);b.setMinWidth(0);b.setMinimumWidth(0);b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x5075dfc2),bg(PANEL,20),null));b.setStateListAnimator(null);return b;}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void state(String s){status.setText(s);}
     @Override public void onCreate(Bundle b){
@@ -50,9 +57,9 @@ public class OpenMEActivity extends Activity {
         temperature=prefs.getFloat("temperature",0.4f);fast=prefs.getBoolean("fast",true);
         String saved=prefs.getString("model","");if(!saved.isEmpty()){File f=new File(directory,new File(saved).getName());if(f.isFile())selected=f;}
         try{engine=new NativeEngine();}catch(Throwable ex){engine=null;}
-        loadHistory();makeUi();
+        mode=Math.max(0,Math.min(2,prefs.getInt("team_mode",0)));loadAgents();loadHistory();makeUi();
         if(engine==null)state("Native engine could not load on this device. This build requires arm64 Android.");
-        else state(selected==null?"Choose a model to begin. No network needed after download.":"Ready · conversations stay on this device");
+        else state(!saveProblem.isEmpty()?saveProblem:selected==null?"Choose a model to begin. No network needed after download.":"Ready · conversations stay on this device");
     }
     private void makeUi(){
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
@@ -62,27 +69,28 @@ public class OpenMEActivity extends Activity {
         LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=label("OpenME",27,INK);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         TextView pill=label("  LOCAL  ",12,ACCENT);pill.setBackground(bg(Color.rgb(35,66,62),14));pill.setPadding(dp(6),dp(4),dp(6),dp(4));titleRow.addView(pill);root.addView(titleRow);
-        modelLabel=label("No model selected",14,DIM);modelLabel.setPadding(0,dp(6),0,dp(3));root.addView(modelLabel);updateModel();
-        LinearLayout actions=new LinearLayout(this);models=button("Models");fresh=button("New chat");settings=button("Settings");
-        actions.addView(models,new LinearLayout.LayoutParams(0,dp(46),1));actions.addView(fresh,new LinearLayout.LayoutParams(0,dp(46),1));actions.addView(settings,new LinearLayout.LayoutParams(0,dp(46),1));root.addView(actions);
+        modelLabel=label("No model selected",14,DIM);modelLabel.setPadding(0,dp(6),0,dp(3));root.addView(modelLabel);modeLabel=label("",13,ACCENT);modeLabel.setPadding(dp(10),dp(5),dp(10),dp(6));modeLabel.setBackground(bg(Color.rgb(35,66,62),18));modeLabel.setOnClickListener(v->{if(!busy)modeMenu();});root.addView(modeLabel);updateModel();
+        LinearLayout actions=new LinearLayout(this);models=button("Models");agentsButton=button("Agents");fresh=button("Chats");settings=button("Settings");
+        for(Button b:new Button[]{models,agentsButton,fresh,settings}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);lp.setMargins(dp(3),dp(7),dp(3),dp(4));actions.addView(b,lp);}root.addView(actions);
         scroll=new ScrollView(this);scroll.setFillViewport(true);transcript=new LinearLayout(this);transcript.setOrientation(LinearLayout.VERTICAL);transcript.setPadding(0,dp(6),0,dp(6));scroll.addView(transcript);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         redraw();
         status=label("",12,DIM);status.setPadding(dp(3),dp(5),dp(3),dp(4));root.addView(status);
         LinearLayout comp=new LinearLayout(this);comp.setGravity(Gravity.BOTTOM);input=new EditText(this);
-        input.setTextColor(INK);input.setHintTextColor(DIM);input.setHint("Ask anything…");input.setTextSize(16);input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setMinLines(1);input.setMaxLines(4);input.setPadding(dp(13),dp(11),dp(13),dp(11));input.setBackground(bg(PANEL,16));
+        input.setTextColor(INK);input.setHintTextColor(DIM);input.setHint("Ask anything…");input.setTextSize(16);input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setMinLines(1);input.setMaxLines(4);input.setPadding(dp(13),dp(11),dp(13),dp(11));input.setBackground(bg(PANEL,24));
         comp.addView(input,new LinearLayout.LayoutParams(0,-2,1));send=button("Send");send.setTextColor(ACCENT);send.setTextSize(15);comp.addView(send,new LinearLayout.LayoutParams(dp(72),dp(54)));root.addView(comp);
-        LinearLayout extra=new LinearLayout(this);attach=button("Attach text");export=button("Save chat");stop=button("Stop");stop.setEnabled(false);extra.addView(attach,new LinearLayout.LayoutParams(0,dp(43),1));extra.addView(export,new LinearLayout.LayoutParams(0,dp(43),1));extra.addView(stop,new LinearLayout.LayoutParams(0,dp(43),1));root.addView(extra);
-        models.setOnClickListener(v->modelMenu());fresh.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Start a new chat?").setMessage("Clears only this conversation. Downloaded models stay on your device.").setNegativeButton("Keep chat",null).setPositiveButton("New chat",(d,i)->{history.clear();saveHistory();redraw();}).show());
-        settings.setOnClickListener(v->settingsMenu());send.setOnClickListener(v->send());stop.setOnClickListener(v->{cancel.set(true);if(generating&&engine!=null)engine.cancel();state("Stopping…");});
-        export.setOnClickListener(v->{if(history.isEmpty()){toast("Nothing to save yet.");return;} Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"Local-Chat.txt");startActivityForResult(i,EXPORT_PICK);});
+        LinearLayout extra=new LinearLayout(this);attach=button("Attach text");export=button("Export");stop=button("Stop");stop.setEnabled(false);extra.addView(attach,new LinearLayout.LayoutParams(0,dp(43),1));extra.addView(export,new LinearLayout.LayoutParams(0,dp(43),1));extra.addView(stop,new LinearLayout.LayoutParams(0,dp(43),1));root.addView(extra);
+        models.setOnClickListener(v->modelMenu());agentsButton.setOnClickListener(v->agentsMenu());fresh.setOnClickListener(v->chatsMenu());
+        settings.setOnClickListener(v->settingsMenu());send.setOnClickListener(v->send());stop.setOnClickListener(v->stopWork());
+        export.setOnClickListener(v->{if(history.isEmpty()){toast("Nothing to save yet.");return;} Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("text/plain");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"OpenME-Chat.txt");startActivityForResult(i,EXPORT_PICK);});
         attach.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("text/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,TEXT_PICK);});
     }
-    void updateModel(){if(modelLabel!=null)modelLabel.setText(selected==null?"No model selected":shortName(selected.getName())+" · "+Catalog.human(selected.length()));}
+    void updateModel(){if(modelLabel!=null)modelLabel.setText(selected==null?"No model selected":"Selected: "+shortName(selected.getName())+" · "+Catalog.human(selected.length()));if(modeLabel!=null){long enabled=profiles.stream().filter(a->a.enabled).count();modeLabel.setText((mode==0?"Solo":mode==1?"Consult":"Relay")+" · "+enabled+" agents enabled · tap to change");}}
     String shortName(String s){return s.length()>90?s.substring(0,87)+"…":s;}
     private TextView bubble(Msg m){
         boolean user="user".equals(m.role);LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);wrap.setPadding(dp(10),dp(8),dp(10),dp(8));
-        wrap.setBackground(bg(user?Color.rgb(31,62,61):PANEL,14));TextView who=label(user?"YOU":"LOCAL AI",11,user?ACCENT:DIM);who.setTypeface(Typeface.DEFAULT,Typeface.BOLD);wrap.addView(who);
-        TextView body=label(m.text,16,INK);body.setPadding(0,dp(5),0,0);body.setTextIsSelectable(true);wrap.addView(body);
+        wrap.setBackground(bg(user?Color.rgb(31,62,61):PANEL,22));TextView who=label(user?"YOU":(!m.details.isEmpty()?"TEAM / COORDINATOR":"LOCAL AI")+("interrupted".equals(m.state)?" · INTERRUPTED":""),11,user?ACCENT:DIM);who.setTypeface(Typeface.DEFAULT,Typeface.BOLD);wrap.addView(who);
+        String display=m.text.isEmpty()&&"assistant".equals(m.role)?("running".equals(m.state)?"Working…":"[Response interrupted]"):m.text;TextView body=label(display,16,INK);body.setPadding(0,dp(5),0,0);body.setTextIsSelectable(true);wrap.addView(body);
+        if(!m.details.isEmpty()){Button reveal=button("Show agent handoffs");TextView detail=label(m.details,13,DIM);detail.setVisibility(View.GONE);detail.setTextIsSelectable(true);reveal.setOnClickListener(v->{boolean open=detail.getVisibility()==View.GONE;detail.setVisibility(open?View.VISIBLE:View.GONE);reveal.setText(open?"Hide agent handoffs":"Show agent handoffs");});wrap.addView(reveal);wrap.addView(detail);}
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(user?dp(25):0,dp(5),user?0:dp(19),dp(5));transcript.addView(wrap,lp);
         body.setOnLongClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("OpenME",body.getText()));toast("Copied");return true;});return body;
     }
@@ -95,43 +103,154 @@ public class OpenMEActivity extends Activity {
         bottom();
     }
     private void bottom(){scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}
-    private void loadHistory(){try{JSONArray a=new JSONArray(prefs.getString("history","[]"));for(int i=0;i<a.length();i++){JSONObject o=a.getJSONObject(i);String role=o.getString("role");if(role.equals("user")||role.equals("assistant"))history.add(new Msg(role,o.getString("text")));}while(!history.isEmpty()&&history.size()%2!=0)history.remove(history.size()-1);}catch(Exception e){history.clear();}}
-    private void saveHistory(){try{JSONArray a=new JSONArray();int start=Math.max(0,history.size()-30);if(start%2!=0)start++;for(int i=start;i<history.size();i++){Msg m=history.get(i);a.put(new JSONObject().put("role",m.role).put("text",m.text));}prefs.edit().putString("history",a.toString()).apply();}catch(Exception ignored){}}
-    void controls(boolean isBusy,boolean gen){busy=isBusy;generating=gen;models.setEnabled(!busy);fresh.setEnabled(!busy);settings.setEnabled(!busy);send.setEnabled(!busy);attach.setEnabled(!busy);export.setEnabled(!busy);stop.setEnabled(busy);}
-    void end(String s){controls(false,false);state(s);}
+    private void loadHistory(){
+        try{
+            chatStore=new ChatStore(new File(getFilesDir(),"conversations"));sessionId=prefs.getString("session_id","");
+            if(!sessionId.isEmpty()){ChatStore.Session s=chatStore.read(sessionId);history.addAll(s.messages);return;}
+            List<ChatStore.Session> existing=chatStore.list();
+            if(!existing.isEmpty()){sessionId=existing.get(0).id;history.addAll(chatStore.read(sessionId).messages);prefs.edit().putString("session_id",sessionId).commit();return;}
+            sessionId=chatStore.newId();
+            JSONArray legacy=new JSONArray(prefs.getString("history","[]"));
+            for(int i=0;i<legacy.length();i++)history.add(Msg.parse(legacy.getJSONObject(i)));
+            if(!history.isEmpty()&&"user".equals(history.get(history.size()-1).role))history.add(new Msg("assistant","","interrupted",""));
+            saveHistory();
+        }catch(Exception e){chatStore=null;saveProblem="Unable to open saved chats: "+e.getMessage();toast(saveProblem);}
+    }
+    private boolean saveHistory(){
+        if(chatStore==null||sessionId==null)return false;
+        try{chatStore.save(sessionId,history);if(!prefs.edit().putString("session_id",sessionId).commit())throw new IOException("Could not save active chat index");saveProblem="";return true;}
+        catch(Exception e){saveProblem="Chat was not saved: "+e.getMessage();toast(saveProblem);return false;}
+    }
+    private void startNewChat(){
+        if(!saveHistory())return;
+        history.clear();sessionId=chatStore.newId();input.setText("");saveHistory();redraw();state("New conversation · previous chat saved.");
+    }
+    private void chatsMenu(){
+        if(chatStore==null){toast(saveProblem);return;}
+        try{List<ChatStore.Session> rows=chatStore.list();
+            String[] names=new String[rows.size()];for(int i=0;i<rows.size();i++){ChatStore.Session s=rows.get(i);names[i]=(s.id.equals(sessionId)?"● ":"")+s.title+"\n"+android.text.format.DateUtils.getRelativeTimeSpanString(s.updated);}
+            new AlertDialog.Builder(this).setTitle("Saved conversations").setItems(names,(d,i)->{
+                if(rows.get(i).id.equals(sessionId))return;if(!saveHistory())return;
+                try{ChatStore.Session s=chatStore.read(rows.get(i).id);history.clear();history.addAll(s.messages);sessionId=s.id;input.setText("");prefs.edit().putString("session_id",sessionId).commit();redraw();state("Conversation restored.");}catch(Exception e){toast("Could not open chat: "+e.getMessage());}
+            }).setPositiveButton("New chat",(d,i)->startNewChat()).setNegativeButton("Close",null).show();
+        }catch(Exception e){toast("Could not list all chats: "+e.getMessage());}
+    }
+    void controls(boolean isBusy,boolean gen){busy=isBusy;generating=gen;models.setEnabled(!busy);agentsButton.setEnabled(!busy);fresh.setEnabled(!busy);settings.setEnabled(!busy);send.setEnabled(!busy);attach.setEnabled(!busy);export.setEnabled(!busy);stop.setEnabled(busy);}
+    void end(String s){controls(false,false);state(saveProblem.isEmpty()?s:saveProblem);updateModel();}
+    private void stopWork(){cancel.set(true);if(engine!=null)engine.cancel();for(NativeEngine e:activeEngines)e.cancel();state("Stopping…");}
+    private ArrayList<Msg> contextMessages(String q){
+        ArrayList<Msg> out=new ArrayList<>();
+        for(int i=0;i+1<history.size();i++){Msg a=history.get(i),b=history.get(i+1);if("user".equals(a.role)&&"assistant".equals(b.role)&&"complete".equals(b.state)&&!b.text.isEmpty()){out.add(a);out.add(b);i++;}}
+        while(out.size()>14){out.remove(0);out.remove(0);}out.add(new Msg("user",q));return out;
+    }
+    private String recentContext(List<Msg> msgs){StringBuilder s=new StringBuilder();for(int i=Math.max(0,msgs.size()-5);i+1<msgs.size();i++)s.append(msgs.get(i).role).append(": ").append(TeamCoordinator.clip(msgs.get(i).text,180)).append("\n");return s.toString();}
+    private byte[][] roles(List<Msg> messages){byte[][] bytes=new byte[messages.size()][];for(int i=0;i<bytes.length;i++)bytes[i]=NativeEngine.utf8(messages.get(i).role);return bytes;}
+    private byte[][] texts(List<Msg> messages){byte[][] bytes=new byte[messages.size()][];for(int i=0;i<bytes.length;i++)bytes[i]=NativeEngine.utf8(messages.get(i).text);return bytes;}
+    private List<TeamCoordinator.Agent> activeTeam()throws IOException{
+        List<TeamCoordinator.Agent> out=new ArrayList<>();
+        for(AgentStore.Profile p:profiles)if(p.enabled){
+            File f=new File(directory,new File(p.model).getName());
+            if(!f.isFile())throw new IOException(p.name+" has a missing model. Edit or disable this agent.");
+            out.add(new TeamCoordinator.Agent(p.name,p.role,f));
+        }
+        if(out.size()>TeamCoordinator.MAX_ACTIVE)throw new IOException("Enable up to four agents.");
+        return out;
+    }
     void send(){
-        String q=input.getText().toString().trim();if(q.isEmpty())return;
+        String q=input.getText().toString().trim();if(q.isEmpty()||busy)return;
         if(selected==null){modelMenu();return;}if(engine==null){toast("Native engine not available");return;}
-        if(q.length()>16000){toast("Please shorten this prompt to 16,000 characters.");return;}
-        cancel.set(false);engine.reset();controls(true,true);state("Loading model / generating locally…");
-        File model=selected;input.setText("");history.add(new Msg("user",q));if(history.size()==1)transcript.removeAllViews();
-        bubble(history.get(history.size()-1));Msg reply=new Msg("assistant","");TextView live=bubble(reply);bottom();
-        int start=Math.max(0,history.size()-15);if(start%2==1)start++;
-        int count=history.size()-start;byte[][] roles=new byte[count][];byte[][] texts=new byte[count][];
-        for(int i=0;i<count;i++){roles[i]=NativeEngine.utf8(history.get(start+i).role);texts[i]=NativeEngine.utf8(history.get(start+i).text);}
+        if(chatStore==null){toast(saveProblem);return;}
+        final boolean team=mode!=0,relay=mode==2;
+        List<TeamCoordinator.Agent> members;
+        try{members=team?activeTeam():Collections.emptyList();}catch(Exception e){toast(e.getMessage());agentsMenu();return;}
+        if(team&&members.isEmpty()){toast("Enable at least one agent for team mode.");agentsMenu();return;}
+        if(q.length()>(team?Math.min(1800,context*2):16000)){toast("Please shorten this request for the current context.");return;}
+        int slots=1;if(team&&!relay){ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mem);slots=mem.lowMemory?1:TeamCoordinator.parallelism(members,mem.availMem,mem.totalMem,context);}
+        final int parallel=slots,ctx=context,outputLimit=limit,cpu=threads;final float temp=temperature;final boolean fastReplies=fast;
+        ArrayList<Msg> request=contextMessages(q);File model=selected;
+        cancel.set(false);engine.reset();controls(true,true);
+        state(team?(relay?"Relay · one agent at a time":parallel>1?"Consult · up to two agents in parallel":"Consult · RAM-safe serial handoffs"):"Loading model / generating locally…");
+        input.setText("");Msg question=new Msg("user",q);Msg reply=new Msg("assistant","","running","");
+        if(history.isEmpty())transcript.removeAllViews();history.add(question);history.add(reply);
+        if(!saveHistory()){history.remove(reply);history.remove(question);input.setText(q);redraw();end("Could not auto-save; request retained in composer.");return;}
+        bubble(question);TextView live=bubble(reply);bottom();
         worker.execute(()->{
             long began=SystemClock.elapsedRealtime();
-            try {
-                byte[] output=engine.generate(NativeEngine.utf8(model.getAbsolutePath()),roles,texts,context,limit,threads,temperature,fast,raw->{String partial=new String(raw,StandardCharsets.UTF_8);runOnUiThread(()->{live.setText(partial);bottom();});});
-                String answer=new String(output,StandardCharsets.UTF_8).trim();runOnUiThread(()->{
-                    if(answer.isEmpty()){history.remove(history.size()-1);input.setText(q);redraw();end(cancel.get()?"Cancelled.":"No response. Try a smaller model or shorter prompt.");}
-                    else{reply.text=answer;history.add(reply);saveHistory();live.setText(answer);bottom();boolean stillThinking=answer.contains("<think>")&&!answer.contains("</think>");end((cancel.get()?"Stopped · partial response":stillThinking?"Response stopped during reasoning; increase max tokens":"Done (token cap applies)")+" · "+((SystemClock.elapsedRealtime()-began)/1000)+" s · local");}
+            String details="";boolean teamSucceeded=false;
+            try{
+                if(cancel.get())throw new InterruptedException("Cancelled");
+                List<Msg> finalRequest=request;
+                if(team){
+                    engine.unload();String recent=recentContext(request);
+                    List<TeamCoordinator.Result> results=TeamCoordinator.run(members,q,recent,relay,parallel,cpu,cancel,(a,p,t)->{
+                        if(cancel.get())throw new InterruptedException("Cancelled");
+                        try(NativeEngine session=new NativeEngine()){
+                            session.reset();activeEngines.add(session);
+                            try{if(cancel.get())session.cancel();byte[] raw=session.generate(NativeEngine.utf8(a.model.getAbsolutePath()),new byte[][]{NativeEngine.utf8("user")},new byte[][]{NativeEngine.utf8(p)},ctx,Math.min(outputLimit,256),t,temp,fastReplies,x->{});return new String(raw,StandardCharsets.UTF_8).trim();}
+                            finally{activeEngines.remove(session);}
+                        }
+                    },(name,phase)->runOnUiThread(()->{if(!destroyed)state(name+" · "+phase+" · "+(parallel>1?"parallel consult":"handoff"));}));
+                    details=TeamCoordinator.notes(results);teamSucceeded=results.stream().anyMatch(TeamCoordinator.Result::ok);
+                    final String handoffs=details;runOnUiThread(()->{if(!destroyed){reply.details=handoffs;saveHistory();}});
+                    if(cancel.get())throw new InterruptedException("Cancelled");
+                    finalRequest=new ArrayList<>();finalRequest.add(new Msg("user",TeamCoordinator.synthesis(q,results,ctx,relay)));
+                    runOnUiThread(()->{if(!destroyed)state("Coordinator · synthesizing agent findings…");});
+                    engine.reset();if(cancel.get())engine.cancel();
+                }
+                byte[] output=engine.generate(NativeEngine.utf8(model.getAbsolutePath()),roles(finalRequest),texts(finalRequest),ctx,outputLimit,cpu,temp,fastReplies,raw->{
+                    String partial=new String(raw,StandardCharsets.UTF_8);runOnUiThread(()->{if(destroyed)return;reply.text=partial;live.setText(partial);bottom();long now=SystemClock.elapsedRealtime();if(now-lastSave>=1000){lastSave=now;saveHistory();}});
                 });
-            }catch(Throwable ex){runOnUiThread(()->{if(history.size()%2!=0)history.remove(history.size()-1);input.setText(q);redraw();end(cancel.get()?"Cancelled.":"Error: "+Objects.toString(ex.getMessage(),"model failed"));});}
+                final String answer=new String(output,StandardCharsets.UTF_8).trim(),notes=details;final boolean contributors=teamSucceeded;
+                runOnUiThread(()->{if(destroyed)return;reply.text=answer;reply.details=notes;reply.state=cancel.get()||answer.isEmpty()?"interrupted":"complete";saveHistory();redraw();
+                    String tail=team?(contributors?" · team findings saved":" · no usable agent findings"):"";
+                    end((cancel.get()?"Stopped · autosaved":answer.isEmpty()?"No response; chat retained":answer.contains("<think>")&&!answer.contains("</think>")?"Response stopped during reasoning":"Done · autosaved")+tail+" · "+((SystemClock.elapsedRealtime()-began)/1000)+" s");
+                });
+            }catch(Throwable ex){
+                final String notes=details,error=Objects.toString(ex.getMessage(),"inference failed");runOnUiThread(()->{if(destroyed)return;reply.details=notes;reply.state="interrupted";saveHistory();redraw();end(cancel.get()?"Stopped · conversation kept":"Error: "+error+" · conversation kept");});
+            }
         });
+    }
+    void loadAgents(){try{profiles=AgentStore.read(prefs.getString("agents","[]"));}catch(Exception e){profiles=new ArrayList<>();agentProblem="Agent preferences could not be opened.";}}
+    boolean saveAgents(){try{if(!prefs.edit().putString("agents",AgentStore.encode(profiles)).commit())throw new IOException("Preferences not saved");updateModel();return true;}catch(Exception e){toast("Could not save agents: "+e.getMessage());return false;}}
+    void modeMenu(){
+        String[] names={"Solo · selected model only","Consult · teammates then coordinator","Relay · pass each result to the next agent"};
+        new AlertDialog.Builder(this).setTitle("Conversation mode").setSingleChoiceItems(names,mode,(d,i)->{mode=i;prefs.edit().putInt("team_mode",mode).apply();updateModel();d.dismiss();}).setNegativeButton("Close",null).show();
+    }
+    void agentsMenu(){
+        if(!agentProblem.isEmpty()){toast(agentProblem);return;}
+        String[] names=new String[profiles.size()];for(int i=0;i<profiles.size();i++){AgentStore.Profile p=profiles.get(i);File f=new File(directory,new File(p.model).getName());names[i]=(p.enabled?"● ":"○ ")+p.name+" · "+(p.enabled?"enabled":"paused")+"\n"+shortName(p.model)+(f.isFile()?"":" · missing");}
+        new AlertDialog.Builder(this).setTitle("Agents · "+profiles.stream().filter(p->p.enabled).count()+" enabled").setItems(names,(d,i)->editAgent(i)).setPositiveButton("Add agent",(d,i)->editAgent(-1)).setNeutralButton("Mode",(d,i)->modeMenu()).setNegativeButton("Close",null).show();
+    }
+    void editAgent(int index){
+        File[] files=modelFiles();if(files.length==0){toast("Download or import a model first.");modelMenu();return;}
+        AgentStore.Profile old=index<0?null:profiles.get(index);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(12),dp(20),dp(6));
+        EditText name=new EditText(this);name.setSingleLine(true);name.setHint("Agent name");if(old!=null)name.setText(old.name);box.addView(name);
+        EditText role=new EditText(this);role.setHint("Responsibility, e.g. check assumptions");role.setMinLines(2);role.setMaxLines(4);if(old!=null)role.setText(old.role);box.addView(role);
+        box.addView(label("Model",14,DIM));String[] names=Arrays.stream(files).map(f->shortName(f.getName())).toArray(String[]::new);Spinner model=spinner(names);box.addView(model);
+        if(old!=null)for(int i=0;i<files.length;i++)if(files[i].getName().equals(old.model))model.setSelection(i);
+        CheckBox enabled=new CheckBox(this);enabled.setText("Enabled in team");enabled.setChecked(old==null||old.enabled);box.addView(enabled);
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(old==null?"Create agent":"Edit agent").setView(box).setPositiveButton("Save",(d,i)->{
+            String n=name.getText().toString().trim(),r=role.getText().toString().trim();if(n.isEmpty()||n.length()>60||r.isEmpty()||r.length()>250){toast("Name 1–60 characters and responsibility 1–250 required.");return;}
+            long others=profiles.stream().filter(p->p.enabled&&(old==null||!p.id.equals(old.id))).count();if(enabled.isChecked()&&others>=TeamCoordinator.MAX_ACTIVE){toast("Enable at most four agents per request.");return;}
+            AgentStore.Profile p=new AgentStore.Profile(old==null?UUID.randomUUID().toString():old.id,n,r,files[model.getSelectedItemPosition()].getName(),enabled.isChecked());
+            if(index<0)profiles.add(p);else profiles.set(index,p);if(!saveAgents()){if(index<0)profiles.remove(profiles.size()-1);else profiles.set(index,old);}agentsMenu();
+        }).setNegativeButton("Cancel",null);
+        if(old!=null)b.setNeutralButton("Remove",(d,i)->new AlertDialog.Builder(this).setTitle("Remove agent?").setMessage(old.name+" will be removed; the downloaded model stays.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(di,j)->{profiles.remove(index);if(!saveAgents())profiles.add(index,old);agentsMenu();}).show());
+        b.show();
     }
     void modelMenu(){
         String[] options={"Choose downloaded model","Browse latest / search models","Recommended models","Import .gguf from phone","Remove a downloaded model"};
-        new AlertDialog.Builder(this).setTitle("Local models").setItems(options,(d,i)->{if(i==0)installed(false);else if(i==1)searchDialog();else if(i==2)recommend();else if(i==3){Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.setType("*/*");pick.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,MODEL_PICK);}else installed(true);}).setNegativeButton("Close",null).show();
+        new AlertDialog.Builder(this).setTitle("Models on device · "+modelFiles().length).setItems(options,(d,i)->{if(i==0)installed(false);else if(i==1)searchDialog();else if(i==2)recommend();else if(i==3){Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);pick.setType("*/*");pick.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(pick,MODEL_PICK);}else installed(true);}).setNegativeButton("Close",null).show();
     }
     File[] modelFiles(){File[] fs=directory.listFiles(f->f.isFile()&&f.getName().toLowerCase(Locale.US).endsWith(".gguf"));if(fs==null)return new File[0];Arrays.sort(fs,Comparator.comparing(File::getName));return fs;}
     void installed(boolean delete){
-        File[] fs=modelFiles();if(fs.length==0){toast("No downloaded models yet.");return;}String[] labels=new String[fs.length];for(int i=0;i<fs.length;i++)labels[i]=shortName(fs[i].getName())+" · "+Catalog.human(fs[i].length());
+        File[] fs=modelFiles();if(fs.length==0){toast("No downloaded models yet.");return;}String[] labels=new String[fs.length];for(int i=0;i<fs.length;i++)labels[i]=(fs[i].equals(selected)?"● ":"")+shortName(fs[i].getName())+" · "+Catalog.human(fs[i].length());
         new AlertDialog.Builder(this).setTitle(delete?"Remove local model":"Choose model").setItems(labels,(d,i)->{
-            File f=fs[i];if(delete)new AlertDialog.Builder(this).setTitle("Delete this downloaded copy?").setMessage(f.getName()).setNegativeButton("Cancel",null).setPositiveButton("Delete",(a,j)->{controls(true,false);worker.execute(()->{if(engine!=null)engine.close();boolean ok=f.delete();runOnUiThread(()->{if(ok&&f.equals(selected)){selected=null;prefs.edit().remove("model").apply();updateModel();}end(ok?"Model removed.":"Could not delete.");});});}).show();else select(f);
+            File f=fs[i];if(delete)new AlertDialog.Builder(this).setTitle("Delete this downloaded copy?").setMessage(f.getName()).setNegativeButton("Cancel",null).setPositiveButton("Delete",(a,j)->{controls(true,false);worker.execute(()->{if(engine!=null)engine.unload();boolean ok=f.delete();runOnUiThread(()->{if(ok&&f.equals(selected)){selected=null;prefs.edit().remove("model").apply();updateModel();}end(ok?"Model removed.":"Could not delete.");});});}).show();else select(f);
         }).setNegativeButton("Close",null).show();
     }
-    void select(File f){selected=f;prefs.edit().putString("model",f.getName()).apply();updateModel();state("Ready · older messages may be omitted to fit context.");}
+    void select(File f){selected=f;prefs.edit().putString("model",f.getName()).apply();updateModel();state("Selected model · loads when you send a message.");worker.execute(()->{if(engine!=null)engine.unload();});}
     void recommend(){
         String[] ids={"LiquidAI/LFM3-1.7B-GGUF","LiquidAI/LFM2.5-350M-GGUF","LiquidAI/LFM2.5-1.2B-Instruct-GGUF","Qwen/Qwen2.5-0.5B-Instruct-GGUF","bartowski/Qwen_Qwen3.5-0.8B-GGUF"};
         String[] names={"LFM3 1.7B · newer chat model (updated Nov 2026; ~1.1 GB, test RAM)","LFM2.5 350M · ultra-light fallback","LFM2.5 1.2B Instruct · balanced","Qwen2.5 0.5B · proven small baseline","Qwen3.5 0.8B · compact general-purpose"};
@@ -167,7 +286,7 @@ public class OpenMEActivity extends Activity {
         if(request==MODEL_PICK){
             String name="imported.gguf";long size=-1;try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){if(c!=null&&c.moveToFirst()){if(!c.isNull(0))name=c.getString(0);if(!c.isNull(1))size=c.getLong(1);}}catch(Exception ignored){}
             final String n=name;final long bytes=size;cancel.set(false);controls(true,false);state("Copying model into private app storage…");worker.execute(()->{try{InputStream in=getContentResolver().openInputStream(uri);if(in==null)throw new IOException("Cannot read selected file.");File f=Catalog.importModel(in,n,bytes,directory,cancel,this::progress);runOnUiThread(()->{end("Model copied.");select(f);});}catch(Exception ex){runOnUiThread(()->end("Import failed: "+ex.getMessage()));}});
-        }else if(request==EXPORT_PICK){StringBuilder transcriptText=new StringBuilder("OpenME\n\n");for(Msg m:history)transcriptText.append(m.role.equals("user")?"You: ":"Local AI: ").append(m.text).append("\n\n");String plain=transcriptText.toString();controls(true,false);state("Saving chat to chosen location…");worker.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot open file");out.write(plain.getBytes(StandardCharsets.UTF_8));runOnUiThread(()->end("Chat saved."));}catch(Exception ex){runOnUiThread(()->end("Export failed: "+ex.getMessage()));}});
+        }else if(request==EXPORT_PICK){StringBuilder transcriptText=new StringBuilder("OpenME\n\n");for(Msg m:history)transcriptText.append(m.role.equals("user")?"You: ":"Local AI: ").append(m.text).append(m.details.isEmpty()?"":"\nAgent handoffs:\n"+m.details).append("\n\n");String plain=transcriptText.toString();controls(true,false);state("Exporting chat to chosen location…");worker.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot open file");out.write(plain.getBytes(StandardCharsets.UTF_8));runOnUiThread(()->end("Chat exported."));}catch(Exception ex){runOnUiThread(()->end("Export failed: "+ex.getMessage()));}});
         }else if(request==TEXT_PICK){
             controls(true,false);state("Reading selected text locally…");worker.execute(()->{try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){if(in==null)throw new IOException("Cannot open file.");byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){if(out.size()+n>48000)throw new IOException("Text file too large; attach a smaller excerpt.");out.write(buf,0,n);}String t=new String(out.toByteArray(),StandardCharsets.UTF_8);runOnUiThread(()->{input.append("\n\nAttached text:\n"+t);end("Text attached. Shorten the prompt to fit context.");});}catch(Exception ex){runOnUiThread(()->end("Attachment failed: "+ex.getMessage()));}});
         }
@@ -178,9 +297,10 @@ public class OpenMEActivity extends Activity {
         box.addView(label("Max response tokens",14,INK));Spinner l=spinner(new String[]{"96","192","256","512"});l.setSelection(limit==96?0:limit==256?2:limit==512?3:1);box.addView(l);
         box.addView(label("CPU threads",14,INK));Spinner th=spinner(new String[]{"1","2","3","4"});th.setSelection(Math.max(0,Math.min(3,threads-1)));box.addView(th);
         CheckBox fastBox=new CheckBox(this);fastBox.setText("Fast answer mode (LFM3)");fastBox.setChecked(fast);box.addView(fastBox);
-        TextView note=label("A16 defaults: 1,024 context, 192 response tokens, 3 CPU threads. Keep one model active. No paid API or cloud inference. New model architecture support depends on the bundled engine.",13,DIM);note.setPadding(0,dp(13),0,dp(8));box.addView(note);
+        TextView note=label("A16 defaults: 1,024 context, 192 response tokens, 3 CPU threads. Consult uses two models only with sufficient available RAM; otherwise agents run serially. No paid API or cloud inference. New model architecture support depends on the bundled engine.",13,DIM);note.setPadding(0,dp(13),0,dp(8));box.addView(note);
         new AlertDialog.Builder(this).setTitle("Local inference settings").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,i)->{context=Integer.parseInt(c.getSelectedItem().toString());limit=Integer.parseInt(l.getSelectedItem().toString());threads=Integer.parseInt(th.getSelectedItem().toString());fast=fastBox.isChecked();prefs.edit().putBoolean("fast",fast).putInt("context",context).putInt("limit",limit).putInt("threads",threads).apply();state("Settings saved.");}).show();
     }
     Spinner spinner(String[] vals){Spinner s=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,vals);s.setAdapter(adapter);return s;}
-    @Override protected void onDestroy(){cancel.set(true);if(engine!=null){engine.cancel();worker.execute(()->engine.close());}worker.shutdown();super.onDestroy();}
+    @Override protected void onPause(){if(chatStore!=null&&!history.isEmpty())saveHistory();super.onPause();}
+    @Override protected void onDestroy(){destroyed=true;cancel.set(true);for(NativeEngine e:activeEngines)e.cancel();if(engine!=null){engine.cancel();worker.execute(()->engine.close());}worker.shutdown();super.onDestroy();}
 }

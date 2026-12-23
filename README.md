@@ -1,44 +1,50 @@
 # OpenME — Open Model Experimentation
 
-OpenME is an independent, free open-source Android assistant for running local language models. No account, subscription, paid API, or hosted inference is required. The initial target is an ARM64 Galaxy A16-class device. **This is a development preview, not a finished agent framework.**
+Independent, free open-source Android assistant for running local models without requiring an account, subscription, API provider, or hosted inference. Initial target: ARM64 Android phones such as the Galaxy A16. **Development preview, not a finished autonomous agent framework.**
 
-## Download
+## Download 0.2 — Teams
 
-[OpenME 0.1 preview — ARM64 APK](downloads/OpenME-0.1.0-preview-arm64.apk) · [SHA-256](downloads/OpenME-0.1.0-preview-arm64.apk.sha256)
+- [OpenME 0.2 ARM64 APK](downloads/OpenME-0.2.0-preview-arm64.apk) · [SHA-256](downloads/OpenME-0.2.0-preview-arm64.apk.sha256)
+- [OpenME Teams Preview — side-by-side APK](downloads/OpenME-0.2.0-teams-coexist-arm64.apk) · [SHA-256](downloads/OpenME-0.2.0-teams-coexist-arm64.apk.sha256): use this if OpenME 0.1 is already installed. Old preview signing identities differ; don't uninstall an existing copy containing conversations. The side-by-side variant has its own private chats and model files, so select/import or download models for that copy. A stable production signing arrangement remains open.
+- [Previous 0.1 preview](downloads/OpenME-0.1.0-preview-arm64.apk) (retained for compatibility; no automatic migration between different app IDs).
 
-Newer build artifacts are available from [Android debug APK workflow runs](https://github.com/richmarin1985ce/OpenME/actions/workflows/android.yml?query=branch%3Amain) after successful compilation (GitHub sign-in may be required). The root project keeps the original agent-sidebar scaffold while the functional native chat activity is the launcher.
+New builds are listed under [Android APK workflow](https://github.com/richmarin1985ce/OpenME/actions/workflows/android.yml?query=branch%3Amain).
 
-## What works in this preview
+## How to use
 
-- Offline text chat through a native, pinned llama.cpp CPU engine; no model weights are bundled.
-- Live public Hugging Face model catalog, not a hard-coded catalog. Search compact model names, a publisher such as `author:LiquidAI`, or an exact `owner/repo`. Repository updates are not necessarily model release dates or quality scores.
-- Download a single public compatible GGUF, pinned to its model repository revision and verified against its size and SHA-256. Import a single existing GGUF from local storage. The first preview limits model files to 1.8 GB; actual RAM requirements exceed file size.
-- Local private chat history, text attachments, copy and user-selected Save chat.
-- Low-memory settings and a stop button. The default is a 1,024-token context, 192 output tokens and 3 CPU threads.
+1. Install the preview from a trusted source. **Models** manages downloaded and imported single-file GGUF weights. The selected model is your solo assistant or team coordinator; weights are loaded on demand rather than kept resident unnecessarily.
+2. **Agents** → Add agent. Choose a downloaded model, name, and responsibility (e.g., researcher, reviewer, writer). Enable up to four active agents; keep other profiles paused. Models and profiles are saved separately.
+3. Choose a conversation mode:
+   - **Solo:** the selected model answers by itself.
+   - **Consult:** agents receive their assigned responsibilities; two run concurrently on hardware with sufficient available RAM and otherwise run serially. The selected model receives their findings and synthesizes one final answer. Tap **Show agent handoffs** to inspect their contributions.
+   - **Relay:** each successive configured agent receives the previous completed response and the original request. The selected model synthesizes the resulting findings.
+4. **Chats** opens previously saved conversations or starts a new one. All conversations save automatically to separate private files, including user requests and partial responses; no manual Save button. **Export** is only for an explicit text file copy.
+5. **Settings** controls context, maximum response tokens, CPU threads, and fast-answer mode for LFM3. A16 defaults are 1,024 context / 192 response tokens / 3 CPU threads. An ordinary 4 GB phone uses serial handoffs rather than trying to hold multiple large models. Parallel execution is limited to two native contexts and requires enough available RAM. Memory estimates are approximate.
 
-## Getting started
+## Models
 
-Install the preview from a source you trust. Under **Models**, try LiquidAI LFM2.5 350M Q4_K_M first for lower memory use (about 229 MB). For a more recent chat model, LFM3 1.7B Q4_K_M is about 1.10 GB and has been validated on the development host; the preview uses fast answer mode for its known chat template. On a 4 GB device, the smaller model is the safer first test. Download via Wi-Fi, then switch to airplane mode to test local chat.
+Live public Hugging Face discovery supports compact-model searches, `author:LiquidAI`, or an exact model repository. Repository updates are not necessarily training/release dates or quality scores. Individual model terms are available on the publisher card. Downloads use pinned repository revisions and verify file size, SHA-256 and GGUF magic. Import your own compatible single GGUF. Limit: 1.8 GB per model; actual RAM requirements exceed weight file size.
 
-The source is not a clone or fork of another app. The upstream native engine is used under MIT; its license is in `app/src/main/assets/LLAMA_CPP_LICENSE.txt`. Individual model terms are separate and should be checked using the corresponding publisher's model card.
+For Galaxy A16, test LiquidAI LFM2.5 350M Q4_K_M first (about 229 MB) or the newer LFM3 1.7B Q4_K_M (~1.10 GB). Team sessions with distinct agents can use the same model or different downloaded models. No model weights are bundled. An incomplete reasoning-only response is excluded from team synthesis and reported separately.
 
 ## Development
 
-The existing Gradle module is retained. For the reproducible command-line APK build, configure JDK 21, SDK platform 35, build-tools 35.0.0, NDK 27.3.13750724, and CMake 3.22.1/Ninja, then run:
+Original Android interface backed by MIT-licensed llama.cpp, pinned in `LLAMA_CPP_REVISION`; the third-party license is in `app/src/main/assets/LLAMA_CPP_LICENSE.txt`. The project is independent of other products. Source license is MIT.
+
+Configure JDK 21, SDK platform 35, build-tools 35.0.0, NDK 27.3.13750724, CMake 3.22.1/Ninja:
 
 ```bash
 ./build-apk.sh
+./build-coexist.sh   # optional separate-install preview after main APK build
 ```
 
-The script fetches only the pinned llama.cpp dependency if absent, builds native and Java code, aligns and signs a private preview version. See `LLAMA_CPP_REVISION`. It accepts JAVA_HOME and ANDROID_HOME, and optional explicit ANDROID_NDK_HOME, ANDROID_BUILD_TOOLS, CMAKE_BIN, NINJA_BIN. Preview keys and model weights are not included in Git. A differently signed build cannot update an existing installation without an uninstall.
+The build script fetches only the pinned llama.cpp library if absent. The APK is built, aligned, signed and verified through the command-line tools; the Gradle module also retains the original Kotlin agent-sidebar scaffold. Preview signing keys and model weights must not be committed. Different signing identities require either a separate package or a deliberate migration; do not uninstall a chat-containing version without exporting needed data.
 
-To use Gradle, first fetch the same dependency into `vendor/llama.cpp` at the exact pinned revision, then use `gradle :app:assembleDebug`. The command-line build is the verified packaging route for this milestone.
+## Validation and next work
 
-## Roadmap
+- Two distinct native model instances tested concurrently on the development host; actual worker findings reached the synthesis model.
+- RAM fallback, relay, independent native cancellation, multi-chat persistence, interruption recovery, agent profile persistence and reasoning-incomplete rejection covered by tests.
+- ARM64 APKs compiled and signature-verified; Android UI/device execution and A16 performance remain unverified.
+- A small independently trained replaceable **OpenME Core** controller, model-generated planning and permission-bounded tool execution remain separate milestones. Team handoffs in 0.2 are role-based, user-configured text coordination, not unrestricted automation.
 
-- Verify the preview on a real Galaxy A16, including cold start, RAM, generation speed, and offline use.
-- Train and evaluate a compact, replaceable **OpenME Core** controller; provide a local model download, no hidden paid fallback.
-- Integrate the existing agent sidebar, structured permission-checked tool actions, bounded local agents, and user-configured endpoint options.
-- Add better dynamic model architecture and license filters and first-class device benchmarks.
-
-See [Architecture](docs/ARCHITECTURE.md) and [Validation](docs/VALIDATION.md). The controller and autonomous agent actions are **not** included in this first build.
+[Architecture](docs/ARCHITECTURE.md) · [Validation](docs/VALIDATION.md)

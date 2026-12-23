@@ -14,3 +14,10 @@ Host tests are in `tests/`. To run native host smoke, configure CMake from `app/
 - AArch64 native bridge exports all four expected JNI entry points. APK signing and 16 KiB zip alignment checks passed. Size: 2,843,299 bytes.
 - SHA-256: `5206a7333d85e371d619e82623e5a3073f061bbbb757dc2a810e3e69a3f3d2c3`.
 - The physical A16 has not been tested. The APK is a separate package from the earlier Local Chat private prototype; prior app data is not automatically migrated. OpenME Core remains a future milestone.
+
+## OpenME 0.2 Teams — December 23, 2026
+- Host Java TeamSmoke: true dispatch overlap, thread budget, 4 GB or low available RAM serial fallback, ordered relay, synthesis aggregation, incomplete reasoning exclusion and cancellation passed.
+- Host Java ChatStoreSmoke: separate saved conversations, reopening, interruption recovery, agent notes, profile settings and replacing only one conversation passed.
+- Host JNI NativeTeamSmoke: exact LFM2.5 350M Q4_K_M and LFM3 1.7B Q4_K_M ran in separate engine instances with overlapping dispatch; both actually returned 4 for the arithmetic fixture. Their real responses were passed to the selected LFM3 coordinator, which returned 4. Stopping one native context did not cancel another.
+- Compiled main 0.2 ARM64 APK and side-by-side `org.openme.teams.preview` variant. Both signed and verified with the new preview certificate. Side-by-side install uses a separate app ID and preserves the older installation; it cannot read the other app's private models/chats. No real Galaxy A16 installation or UI/performance claim.
+- Stable signing is pending; don't uninstall the earlier preview to test this build.

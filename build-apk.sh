@@ -38,7 +38,7 @@ KEY="${LOCALCHAT_SIGNING_KEY:-$PWD/build-java/preview-signing.jks}"
 if [[ ! -f "$KEY" ]]; then
  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEY" -storepass android -keypass android -alias openmepreview -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=OpenME Preview,O=Development"
 fi
-"$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android --ks-key-alias openmepreview --out dist/OpenME-0.1.0-preview-arm64.apk build-java/aligned.apk
-"$BT/apksigner" verify --verbose --print-certs dist/OpenME-0.1.0-preview-arm64.apk
-"$BT/aapt" dump badging dist/OpenME-0.1.0-preview-arm64.apk
-sha256sum dist/OpenME-0.1.0-preview-arm64.apk > dist/OpenME-0.1.0-preview-arm64.apk.sha256
+"$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android --ks-key-alias openmepreview --out dist/OpenME-0.2.0-preview-arm64.apk build-java/aligned.apk
+"$BT/apksigner" verify --verbose --print-certs dist/OpenME-0.2.0-preview-arm64.apk
+"$BT/aapt" dump badging dist/OpenME-0.2.0-preview-arm64.apk
+sha256sum dist/OpenME-0.2.0-preview-arm64.apk > dist/OpenME-0.2.0-preview-arm64.apk.sha256
