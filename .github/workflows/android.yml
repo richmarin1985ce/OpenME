@@ -1,4 +1,4 @@
-name: Android debug APK
+name: Android unsigned release input
 on: [push, workflow_dispatch]
 permissions:
   contents: read
@@ -16,12 +16,9 @@ jobs:
           packages: 'platform-tools'
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
       - run: JOBS=4 bash ./build-apk.sh
-      - run: bash ./build-coexist.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenME-debug
+          name: OpenME-unsigned-release-input
           path: |
-            dist/OpenME-0.3.0-preview-arm64.apk
-            dist/OpenME-0.3.0-preview-arm64.apk.sha256
-            dist/OpenME-0.3.0-responsive-coexist-arm64.apk
-            dist/OpenME-0.3.0-responsive-coexist-arm64.apk.sha256
+            dist/OpenME-*-unsigned-arm64.apk
+            dist/OpenME-*-unsigned-arm64.apk.sha256

@@ -2,20 +2,15 @@
 
 Independent, free open-source Android assistant for running local models without requiring an account, subscription, API provider, or hosted inference. Initial target: ARM64 Android phones such as the Galaxy A16. **Development preview, not a finished autonomous agent framework.**
 
-## Download 0.3 — Responsive preview
+## Download OpenME 0.3 — one app, upgradeable signing
 
-- [OpenME 0.3 Responsive Preview — side-by-side APK](downloads/OpenME-0.3.0-responsive-coexist-arm64.apk) · [SHA-256](downloads/OpenME-0.3.0-responsive-coexist-arm64.apk.sha256). Keeps 0.1 and 0.2 installed; the new app uses separate storage.
-- [OpenME 0.3 standard package](downloads/OpenME-0.3.0-preview-arm64.apk) · [SHA-256](downloads/OpenME-0.3.0-preview-arm64.apk.sha256). For fresh installs only if the prior certificate differs. Never uninstall an earlier copy with data just to try a preview.
+- [Download the current OpenME APK](downloads/OpenME-latest-arm64.apk) · [SHA-256](downloads/OpenME-latest-arm64.apk.sha256)
+
+The supported install has application ID `org.openme.app`, with a persistent release signing certificate. Future versions increment Android's version code and use that same signing identity so Android performs in-place upgrades and retains private conversations, local models, agents and preferences. All chats continue to auto-save. Do not uninstall when updating.
+
+Early experimental APKs used temporary signing certificates and sometimes separate package names. Android cannot upgrade those across signing identities. If you installed an early preview, export any needed chat text before the one-time removal of the old preview; then install the canonical APK. Earlier downloads remain in repository history only. No new side-by-side apps are supported.
 
 The responsive preview moves chat file synchronization off the main thread, shows loading/prompt/generation stages and elapsed time, reduces native prompt batch size and throttles rendering updates. Galaxy A16 starting settings are 512 context, 96 output tokens and two CPU threads. Start in Solo with the 350M model, then increase settings/try larger models after checking device responsiveness.
-
-## Previous 0.2 — Teams
-
-- [OpenME 0.2 ARM64 APK](downloads/OpenME-0.2.0-preview-arm64.apk) · [SHA-256](downloads/OpenME-0.2.0-preview-arm64.apk.sha256)
-- [OpenME Teams Preview — side-by-side APK](downloads/OpenME-0.2.0-teams-coexist-arm64.apk) · [SHA-256](downloads/OpenME-0.2.0-teams-coexist-arm64.apk.sha256): use this if OpenME 0.1 is already installed. Old preview signing identities differ; don't uninstall an existing copy containing conversations. The side-by-side variant has its own private chats and model files, so select/import or download models for that copy. A stable production signing arrangement remains open.
-- [Previous 0.1 preview](downloads/OpenME-0.1.0-preview-arm64.apk) (retained for compatibility; no automatic migration between different app IDs).
-
-New builds are listed under [Android APK workflow](https://github.com/richmarin1985ce/OpenME/actions/workflows/android.yml?query=branch%3Amain).
 
 ## How to use
 
@@ -41,11 +36,10 @@ Original Android interface backed by MIT-licensed llama.cpp, pinned in `LLAMA_CP
 Configure JDK 21, SDK platform 35, build-tools 35.0.0, NDK 27.3.13750724, CMake 3.22.1/Ninja:
 
 ```bash
-./build-apk.sh
-./build-coexist.sh   # optional separate-install preview after main APK build
+./build-apk.sh  # aligned unsigned release input; not directly installable
 ```
 
-The build script fetches only the pinned llama.cpp library if absent. The APK is built, aligned, signed and verified through the command-line tools; the Gradle module also retains the original Kotlin agent-sidebar scaffold. Preview signing keys and model weights must not be committed. Different signing identities require either a separate package or a deliberate migration; do not uninstall a chat-containing version without exporting needed data.
+The build script fetches only the pinned llama.cpp library if absent; it produces one aligned unsigned APK. CI uploads unsigned release inputs, not installable builds signed with temporary keys. The maintainer signs and verifies release APKs on the protected signing workstation using `scripts/sign-release.ps1` and `release/identity.json`, then updates the single canonical download and checksum. Increment `versionCode` and `versionName` in both AndroidManifest.xml and the Gradle module for each release; never rotate keys or change the application ID to work around mismatches. The Gradle module also retains the original Kotlin agent-sidebar scaffold. Signing keys/passwords and model weights must never be committed.
 
 ## Validation and next work
 

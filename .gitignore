@@ -7,6 +7,9 @@
 /dist/
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.dpapi
 *.gguf
 *.apk
 *.idsig
