@@ -3,7 +3,7 @@ import java.nio.charset.StandardCharsets;
 /** One engine instance owns exactly one model; distinct instances can generate independently. */
 final class NativeEngine implements AutoCloseable {
     static { System.loadLibrary("localchat"); }
-    interface Callback { void onToken(byte[] whole); }
+    interface Callback { void onToken(byte[] whole); default void onPhase(String phase){} }
     private long handle = createNative();
     private final Object usage=new Object();
     private static native long createNative();

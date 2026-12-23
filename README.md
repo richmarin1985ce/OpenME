@@ -2,7 +2,14 @@
 
 Independent, free open-source Android assistant for running local models without requiring an account, subscription, API provider, or hosted inference. Initial target: ARM64 Android phones such as the Galaxy A16. **Development preview, not a finished autonomous agent framework.**
 
-## Download 0.2 — Teams
+## Download 0.3 — Responsive preview
+
+- [OpenME 0.3 Responsive Preview — side-by-side APK](downloads/OpenME-0.3.0-responsive-coexist-arm64.apk) · [SHA-256](downloads/OpenME-0.3.0-responsive-coexist-arm64.apk.sha256). Keeps 0.1 and 0.2 installed; the new app uses separate storage.
+- [OpenME 0.3 standard package](downloads/OpenME-0.3.0-preview-arm64.apk) · [SHA-256](downloads/OpenME-0.3.0-preview-arm64.apk.sha256). For fresh installs only if the prior certificate differs. Never uninstall an earlier copy with data just to try a preview.
+
+The responsive preview moves chat file synchronization off the main thread, shows loading/prompt/generation stages and elapsed time, reduces native prompt batch size and throttles rendering updates. Galaxy A16 starting settings are 512 context, 96 output tokens and two CPU threads. Start in Solo with the 350M model, then increase settings/try larger models after checking device responsiveness.
+
+## Previous 0.2 — Teams
 
 - [OpenME 0.2 ARM64 APK](downloads/OpenME-0.2.0-preview-arm64.apk) · [SHA-256](downloads/OpenME-0.2.0-preview-arm64.apk.sha256)
 - [OpenME Teams Preview — side-by-side APK](downloads/OpenME-0.2.0-teams-coexist-arm64.apk) · [SHA-256](downloads/OpenME-0.2.0-teams-coexist-arm64.apk.sha256): use this if OpenME 0.1 is already installed. Old preview signing identities differ; don't uninstall an existing copy containing conversations. The side-by-side variant has its own private chats and model files, so select/import or download models for that copy. A stable production signing arrangement remains open.
@@ -19,7 +26,7 @@ New builds are listed under [Android APK workflow](https://github.com/richmarin1
    - **Consult:** agents receive their assigned responsibilities; two run concurrently on hardware with sufficient available RAM and otherwise run serially. The selected model receives their findings and synthesizes one final answer. Tap **Show agent handoffs** to inspect their contributions.
    - **Relay:** each successive configured agent receives the previous completed response and the original request. The selected model synthesizes the resulting findings.
 4. **Chats** opens previously saved conversations or starts a new one. All conversations save automatically to separate private files, including user requests and partial responses; no manual Save button. **Export** is only for an explicit text file copy.
-5. **Settings** controls context, maximum response tokens, CPU threads, and fast-answer mode for LFM3. A16 defaults are 1,024 context / 192 response tokens / 3 CPU threads. An ordinary 4 GB phone uses serial handoffs rather than trying to hold multiple large models. Parallel execution is limited to two native contexts and requires enough available RAM. Memory estimates are approximate.
+5. **Settings** controls context, maximum response tokens, CPU threads, and fast-answer mode for LFM3. Responsive preview A16 defaults are 512 context / 96 response tokens / 2 CPU threads. An ordinary 4 GB phone uses serial handoffs rather than trying to hold multiple large models. Parallel execution is limited to two native contexts and requires enough available RAM. Memory estimates are approximate.
 
 ## Models
 

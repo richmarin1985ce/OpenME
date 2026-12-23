@@ -13,6 +13,7 @@
 #include <string>
 #include <utility>
 #include <mutex>
+#include <chrono>
 
 namespace {
 struct State {
@@ -102,7 +103,13 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_openme_app_NativeEngine_generat
         auto count=e->GetArrayLength(roles);if(count!=e->GetArrayLength(texts)||count<1||count>32)throw std::runtime_error("Invalid chat.");
         std::vector<std::pair<std::string,std::string>> msgs;
         for(int i=0;i<count;i++){auto r=(jbyteArray)e->GetObjectArrayElement(roles,i);auto t=(jbyteArray)e->GetObjectArrayElement(texts,i);msgs.emplace_back(bytes(e,r),bytes(e,t));e->DeleteLocalRef(r);e->DeleteLocalRef(t);}
-        ensure_model(s,bytes(e,path));
+        jclass cl=e->GetObjectClass(cb);auto method=e->GetMethodID(cl,"onToken","([B)V");
+        auto phase_method=e->GetMethodID(cl,"onPhase","(Ljava/lang/String;)V");
+        if(e->ExceptionCheck())return nullptr;
+        auto phase=[&](const std::string& text){auto str=e->NewStringUTF(text.c_str());e->CallVoidMethod(cb,phase_method,str);e->DeleteLocalRef(str);};
+        phase("Loading model");ensure_model(s,bytes(e,path));
+        if(stopped.load())return as_bytes(e,"");
+        phase("Preparing prompt");
         auto* model=s.model;
         const char* tmpl=llama_model_chat_template(model,nullptr);if(!tmpl)throw std::runtime_error("This GGUF has no chat template. Import an instruct/chat version.");
         const auto* vocab=llama_model_get_vocab(model);
@@ -113,7 +120,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_openme_app_NativeEngine_generat
         size_t offset=0;auto toks=tokenize(vocab,format(tmpl,msgs,offset,fast_lfm3));
         while(toks.size()+reserve>(size_t)context && offset+2<msgs.size()){offset+=2;toks=tokenize(vocab,format(tmpl,msgs,offset,fast_lfm3));}
         if(toks.size()+reserve>(size_t)context)throw std::runtime_error("Prompt too long for this context; shorten it or raise context under Settings.");
-        auto cp=llama_context_default_params();cp.n_ctx=context;cp.n_batch=std::min(128,context);cp.n_ubatch=cp.n_batch;cp.n_threads=threads;cp.n_threads_batch=threads;
+        auto cp=llama_context_default_params();cp.n_ctx=context;cp.n_batch=std::min(32,context);cp.n_ubatch=cp.n_batch;cp.n_threads=threads;cp.n_threads_batch=threads;
         std::unique_ptr<llama_context,decltype(&llama_free)> ctx(llama_init_from_model(model,cp),llama_free);
         if(!ctx)throw std::runtime_error("Insufficient memory for context; try a smaller context.");
         llama_set_abort_callback(ctx.get(),[](void* data) {return static_cast<State*>(data)->stopped.load();},&s);
@@ -121,9 +128,15 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_org_openme_app_NativeEngine_generat
         if(!batch)throw std::runtime_error("Unable to allocate prompt buffer.");
         std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)> sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
         llama_sampler_chain_add(sampler.get(),llama_sampler_init_top_k(40));llama_sampler_chain_add(sampler.get(),llama_sampler_init_top_p(0.9f,1));llama_sampler_chain_add(sampler.get(),llama_sampler_init_temp(std::clamp((float)temperature,0.05f,1.f)));llama_sampler_chain_add(sampler.get(),llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-        int pos=0;while(pos<(int)toks.size()&&!stopped){int n=std::min(128,(int)toks.size()-pos);eval(s,ctx.get(),batch.get(),toks.data()+pos,n,pos,pos+n==(int)toks.size());pos+=n;}
-        std::string answer; jclass cl=e->GetObjectClass(cb);auto method=e->GetMethodID(cl,"onToken","([B)V");
-        for(int i=0;i<limit&&pos<context&&!stopped;++i){auto tok=llama_sampler_sample(sampler.get(),ctx.get(),-1);if(llama_vocab_is_eog(vocab,tok))break;answer+=piece(vocab,tok);if((i%4)==0||i==limit-1){auto a=as_bytes(e,answer);e->CallVoidMethod(cb,method,a);e->DeleteLocalRef(a);if(e->ExceptionCheck())return nullptr;}eval(s,ctx.get(),batch.get(),&tok,1,pos++,true);}
+        int pos=0;while(pos<(int)toks.size()&&!stopped){
+            phase("Reading prompt "+std::to_string(pos)+"/"+std::to_string(toks.size())+" tokens");
+            int n=std::min(32,(int)toks.size()-pos);eval(s,ctx.get(),batch.get(),toks.data()+pos,n,pos,pos+n==(int)toks.size());pos+=n;
+        }
+        if(stopped.load())return as_bytes(e,"");
+        phase("Generating response");
+        std::string answer;
+        auto last_update=std::chrono::steady_clock::now()-std::chrono::seconds(1);
+        for(int i=0;i<limit&&pos<context&&!stopped;++i){auto tok=llama_sampler_sample(sampler.get(),ctx.get(),-1);if(llama_vocab_is_eog(vocab,tok))break;answer+=piece(vocab,tok);auto now=std::chrono::steady_clock::now();if(now-last_update>=std::chrono::milliseconds(250)||i==limit-1){last_update=now;auto a=as_bytes(e,answer);e->CallVoidMethod(cb,method,a);e->DeleteLocalRef(a);if(e->ExceptionCheck())return nullptr;}eval(s,ctx.get(),batch.get(),&tok,1,pos++,true);}
         return as_bytes(e,answer);
     }catch(const std::exception& ex){jclass cls=e->FindClass("java/lang/IllegalStateException");e->ThrowNew(cls,ex.what());return nullptr;}
 }
